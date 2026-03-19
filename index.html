@@ -1,0 +1,1791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Session Flow — Multi-Agent Session Visualizer</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg-deep: #1A0D00;
+    --bg: #241200;
+    --bg-surface: #2E1800;
+    --bg-elevated: #3A2200;
+    --gold: #DDC165;
+    --gold-light: #FFE9A3;
+    --gold-dim: #9A8644;
+    --orange: #E5591C;
+    --orange-glow: #FF6B2E;
+    --text: #E8DCC8;
+    --text-dim: #8A7B6A;
+    --text-muted: #5A4D3E;
+    --thinking: #7B68EE;
+    --thinking-glow: #9B88FF;
+    --tool-read: #4ECDC4;
+    --tool-write: #FF6B9D;
+    --tool-bash: #45B7D1;
+    --tool-agent: #FFD93D;
+    --tool-other: #95E1D3;
+    --user: #E5591C;
+    --assistant: #DDC165;
+    --error: #FF4757;
+  }
+
+  body {
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: 'Inter', system-ui, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* ── Drop Zone ── */
+  #drop-zone {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    background: var(--bg-deep);
+    transition: opacity 0.5s ease;
+  }
+
+  #drop-zone.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #drop-zone .icon {
+    width: 120px;
+    height: 120px;
+    border: 3px dashed var(--gold-dim);
+    border-radius: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 24px;
+    transition: all 0.3s ease;
+  }
+
+  #drop-zone.dragover .icon {
+    border-color: var(--gold);
+    box-shadow: 0 0 40px rgba(221, 193, 101, 0.3);
+    transform: scale(1.05);
+  }
+
+  #drop-zone .icon svg {
+    width: 48px;
+    height: 48px;
+    stroke: var(--gold-dim);
+    fill: none;
+    stroke-width: 1.5;
+    transition: stroke 0.3s ease;
+  }
+
+  #drop-zone.dragover .icon svg {
+    stroke: var(--gold);
+  }
+
+  #drop-zone h1 {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 28px;
+    font-weight: 600;
+    color: var(--gold);
+    margin-bottom: 8px;
+    letter-spacing: -0.5px;
+  }
+
+  #drop-zone p {
+    color: var(--text-dim);
+    font-size: 14px;
+    max-width: 400px;
+    text-align: center;
+    line-height: 1.6;
+  }
+
+  #drop-zone .hint {
+    margin-top: 24px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 8px 16px;
+    background: var(--bg-surface);
+    border-radius: 8px;
+    border: 1px solid var(--bg-elevated);
+  }
+
+  #drop-zone .sample-btn {
+    margin-top: 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--gold-dim);
+    color: var(--gold);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    padding: 8px 20px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  #drop-zone .sample-btn:hover {
+    background: var(--gold);
+    color: var(--bg-deep);
+    box-shadow: 0 0 20px rgba(221, 193, 101, 0.3);
+  }
+
+  /* ── Main Layout ── */
+  #app {
+    display: none;
+    height: 100vh;
+    width: 100vw;
+    flex-direction: column;
+  }
+
+  #app.active {
+    display: flex;
+  }
+
+  /* ── Header ── */
+  #header {
+    height: 48px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--bg-elevated);
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+
+  #header .logo {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--gold);
+    white-space: nowrap;
+  }
+
+  #header .session-info {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+
+  #header .stats {
+    display: flex;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .stat {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .stat .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  .stat .label { color: var(--text-muted); }
+  .stat .value { color: var(--text-dim); }
+
+  #reset-btn {
+    background: none;
+    border: 1px solid var(--bg-elevated);
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  #reset-btn:hover {
+    border-color: var(--orange);
+    color: var(--orange);
+  }
+
+  /* ── Canvas Area ── */
+  #canvas-container {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+  }
+
+  #canvas-container canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  #graph-canvas { z-index: 1; }
+  #glow-canvas { z-index: 0; }
+
+  /* ── SVG Overlay for D3 interactions ── */
+  #svg-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+  }
+
+  /* ── Timeline ── */
+  #timeline {
+    height: 80px;
+    background: var(--bg);
+    border-top: 1px solid var(--bg-elevated);
+    padding: 8px 16px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  #timeline-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  #timeline-header .time-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  #timeline-canvas {
+    flex: 1;
+    cursor: pointer;
+  }
+
+  /* ── Detail Panel ── */
+  #detail-panel {
+    position: fixed;
+    right: -420px;
+    top: 48px;
+    bottom: 80px;
+    width: 420px;
+    background: var(--bg);
+    border-left: 1px solid var(--bg-elevated);
+    z-index: 10;
+    transition: right 0.3s ease;
+    display: flex;
+    flex-direction: column;
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.5);
+  }
+
+  #detail-panel.open {
+    right: 0;
+  }
+
+  #detail-panel .panel-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--bg-elevated);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  #detail-panel .panel-header h3 {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--gold);
+  }
+
+  #detail-panel .close-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 18px;
+    padding: 4px;
+    line-height: 1;
+  }
+
+  #detail-panel .close-btn:hover { color: var(--text); }
+
+  #detail-panel .panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+  }
+
+  .detail-section {
+    margin-bottom: 16px;
+  }
+
+  .detail-section .section-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 6px;
+  }
+
+  .detail-section .section-value {
+    font-size: 13px;
+    color: var(--text);
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .detail-section pre {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    background: var(--bg-surface);
+    border: 1px solid var(--bg-elevated);
+    border-radius: 6px;
+    padding: 10px;
+    overflow-x: auto;
+    max-height: 300px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .badge {
+    display: inline-block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+
+  .badge.thinking { background: rgba(123, 104, 238, 0.2); color: var(--thinking); }
+  .badge.tool { background: rgba(78, 205, 196, 0.2); color: var(--tool-read); }
+  .badge.text { background: rgba(221, 193, 101, 0.2); color: var(--gold); }
+  .badge.user { background: rgba(229, 89, 28, 0.2); color: var(--orange); }
+  .badge.agent { background: rgba(255, 217, 61, 0.2); color: var(--tool-agent); }
+  .badge.error { background: rgba(255, 71, 87, 0.2); color: var(--error); }
+
+  /* ── View Mode Toggle ── */
+  .view-toggle {
+    display: flex;
+    gap: 2px;
+    background: var(--bg-surface);
+    border-radius: 6px;
+    padding: 2px;
+  }
+
+  .view-toggle button {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--text-muted);
+    transition: all 0.2s;
+  }
+
+  .view-toggle button.active {
+    background: var(--bg-elevated);
+    color: var(--gold);
+  }
+
+  .view-toggle button:hover:not(.active) {
+    color: var(--text-dim);
+  }
+
+  /* ── Legend ── */
+  #legend {
+    position: fixed;
+    left: 16px;
+    bottom: 96px;
+    background: var(--bg);
+    border: 1px solid var(--bg-elevated);
+    border-radius: 8px;
+    padding: 12px;
+    z-index: 5;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    opacity: 0.8;
+    transition: opacity 0.2s;
+  }
+
+  #legend:hover { opacity: 1; }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-dim);
+  }
+
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg-surface); }
+  ::-webkit-scrollbar-thumb { background: var(--bg-elevated); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--gold-dim); }
+
+  /* ── Loading overlay ── */
+  #loading {
+    position: fixed;
+    inset: 0;
+    background: rgba(26, 13, 0, 0.95);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  #loading.active { display: flex; }
+
+  #loading .spinner {
+    width: 40px;
+    height: 40px;
+    border: 3px solid var(--bg-elevated);
+    border-top-color: var(--gold);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #loading p {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+
+<!-- Drop Zone -->
+<div id="drop-zone">
+  <div class="icon">
+    <svg viewBox="0 0 24 24">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="7 10 12 15 17 10"/>
+      <line x1="12" y1="15" x2="12" y2="3"/>
+    </svg>
+  </div>
+  <h1>Session Flow</h1>
+  <p>Drop a Claude Code session <code>.jsonl</code> file to visualize the conversation flow, tool calls, and agent interactions.</p>
+  <div class="hint">~/.claude/projects/*/&lt;session-id&gt;.jsonl</div>
+  <button class="sample-btn" id="load-sample">Load Sample Session</button>
+</div>
+
+<!-- Loading -->
+<div id="loading">
+  <div class="spinner"></div>
+  <p>Parsing session...</p>
+</div>
+
+<!-- Main App -->
+<div id="app">
+  <!-- Header -->
+  <div id="header">
+    <span class="logo">Session Flow</span>
+    <span class="session-info" id="session-info"></span>
+    <div class="stats" id="stats"></div>
+    <div class="view-toggle">
+      <button class="active" data-view="flow">Flow</button>
+      <button data-view="timeline">Timeline</button>
+    </div>
+    <button id="reset-btn">New Session</button>
+  </div>
+
+  <!-- Canvas -->
+  <div id="canvas-container">
+    <canvas id="glow-canvas"></canvas>
+    <canvas id="graph-canvas"></canvas>
+    <svg id="svg-overlay"></svg>
+  </div>
+
+  <!-- Legend -->
+  <div id="legend">
+    <div class="legend-item"><div class="legend-dot" style="background: var(--user)"></div> User Message</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--assistant)"></div> Assistant Text</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--thinking)"></div> Thinking</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--tool-read)"></div> Read / Grep / Glob</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--tool-bash)"></div> Bash</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--tool-write)"></div> Write / Edit</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--tool-agent)"></div> Agent Spawn</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--tool-other)"></div> Other Tool</div>
+    <div class="legend-item"><div class="legend-dot" style="background: var(--error)"></div> Error</div>
+  </div>
+
+  <!-- Timeline -->
+  <div id="timeline">
+    <div id="timeline-header">
+      <span class="time-label" id="time-start"></span>
+      <span class="time-label" id="time-cursor" style="color: var(--gold)"></span>
+      <span class="time-label" id="time-end"></span>
+    </div>
+    <canvas id="timeline-canvas"></canvas>
+  </div>
+
+  <!-- Detail Panel -->
+  <div id="detail-panel">
+    <div class="panel-header">
+      <h3 id="panel-title">Details</h3>
+      <button class="close-btn" id="close-panel">&times;</button>
+    </div>
+    <div class="panel-body" id="panel-body"></div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════
+// Session Flow — Multi-Agent Session Visualizer
+// ═══════════════════════════════════════════
+
+const COLORS = {
+  bgDeep: '#1A0D00',
+  bg: '#241200',
+  bgSurface: '#2E1800',
+  bgElevated: '#3A2200',
+  gold: '#DDC165',
+  goldLight: '#FFE9A3',
+  goldDim: '#9A8644',
+  orange: '#E5591C',
+  orangeGlow: '#FF6B2E',
+  text: '#E8DCC8',
+  textDim: '#8A7B6A',
+  textMuted: '#5A4D3E',
+  thinking: '#7B68EE',
+  thinkingGlow: '#9B88FF',
+  toolRead: '#4ECDC4',
+  toolWrite: '#FF6B9D',
+  toolBash: '#45B7D1',
+  toolAgent: '#FFD93D',
+  toolOther: '#95E1D3',
+  user: '#E5591C',
+  assistant: '#DDC165',
+  error: '#FF4757',
+};
+
+function toolColor(name) {
+  if (!name) return COLORS.toolOther;
+  const n = name.toLowerCase();
+  if (['read', 'grep', 'glob'].some(t => n.includes(t))) return COLORS.toolRead;
+  if (['write', 'edit'].some(t => n.includes(t))) return COLORS.toolWrite;
+  if (n.includes('bash')) return COLORS.toolBash;
+  if (n.includes('agent')) return COLORS.toolAgent;
+  if (n.includes('todo')) return COLORS.goldDim;
+  if (n.includes('preview') || n.includes('screenshot') || n.includes('snapshot')) return '#FF9F43';
+  if (n.includes('mcp__')) return '#A29BFE';
+  return COLORS.toolOther;
+}
+
+function shortToolName(name) {
+  if (!name) return 'unknown';
+  // Shorten MCP tool names: mcp__Server__tool_name -> tool_name
+  if (name.startsWith('mcp__')) {
+    const parts = name.split('__');
+    return parts[parts.length - 1];
+  }
+  return name;
+}
+
+// ── State ──
+let sessionData = null;
+let nodes = [];
+let links = [];
+let simulation = null;
+let currentView = 'flow';
+let selectedNode = null;
+let hoveredNode = null;
+let transform = d3.zoomIdentity;
+let timelineCutoff = 1.0; // 0-1, fraction of timeline visible
+let animFrame = null;
+
+// ── Canvas Setup ──
+const graphCanvas = document.getElementById('graph-canvas');
+const glowCanvas = document.getElementById('glow-canvas');
+const timelineCanvas = document.getElementById('timeline-canvas');
+const graphCtx = graphCanvas.getContext('2d');
+const glowCtx = glowCanvas.getContext('2d');
+const timelineCtx = timelineCanvas.getContext('2d');
+
+function resizeCanvases() {
+  const container = document.getElementById('canvas-container');
+  const dpr = window.devicePixelRatio || 1;
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+
+  for (const c of [graphCanvas, glowCanvas]) {
+    c.width = w * dpr;
+    c.height = h * dpr;
+    c.style.width = w + 'px';
+    c.style.height = h + 'px';
+    c.getContext('2d').scale(dpr, dpr);
+  }
+
+  const tw = document.getElementById('timeline').clientWidth - 32;
+  const th = 48;
+  timelineCanvas.width = tw * dpr;
+  timelineCanvas.height = th * dpr;
+  timelineCanvas.style.width = tw + 'px';
+  timelineCanvas.style.height = th + 'px';
+  timelineCtx.scale(dpr, dpr);
+}
+
+// ── JSONL Parser ──
+function parseJSONL(text) {
+  const entries = [];
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      entries.push(JSON.parse(trimmed));
+    } catch (e) { /* skip malformed lines */ }
+  }
+  return entries;
+}
+
+function processSession(entries) {
+  const session = {
+    id: null,
+    version: null,
+    model: null,
+    cwd: null,
+    gitBranch: null,
+    startTime: null,
+    endTime: null,
+    messages: [],
+    agents: new Map(), // agentId -> { messages, name }
+    toolCounts: {},
+    totalTokens: { input: 0, output: 0 },
+  };
+
+  const messageMap = new Map();
+
+  for (const entry of entries) {
+    if (entry.type === 'queue-operation' || entry.type === 'last-prompt') continue;
+    if (entry.type !== 'user' && entry.type !== 'assistant') continue;
+
+    if (!session.id) session.id = entry.sessionId;
+    if (!session.version) session.version = entry.version;
+    if (!session.cwd) session.cwd = entry.cwd;
+    if (!session.gitBranch) session.gitBranch = entry.gitBranch;
+
+    const ts = new Date(entry.timestamp);
+    if (!session.startTime || ts < session.startTime) session.startTime = ts;
+    if (!session.endTime || ts > session.endTime) session.endTime = ts;
+
+    const msg = entry.message || {};
+    const agentId = entry.agentId || null;
+
+    // Extract content blocks
+    const contentBlocks = [];
+    const rawContent = msg.content;
+
+    if (typeof rawContent === 'string') {
+      contentBlocks.push({ type: 'text', text: rawContent });
+    } else if (Array.isArray(rawContent)) {
+      for (const block of rawContent) {
+        if (!block || typeof block !== 'object') continue;
+        contentBlocks.push(block);
+      }
+    }
+
+    if (msg.model && msg.model !== '<synthetic>') {
+      session.model = msg.model;
+    }
+
+    // Track tokens
+    if (msg.usage) {
+      session.totalTokens.input += (msg.usage.input_tokens || 0) + (msg.usage.cache_read_input_tokens || 0);
+      session.totalTokens.output += msg.usage.output_tokens || 0;
+    }
+
+    const processed = {
+      uuid: entry.uuid,
+      parentUuid: entry.parentUuid,
+      type: entry.type, // user or assistant
+      timestamp: ts,
+      agentId,
+      isSidechain: entry.isSidechain || false,
+      isError: entry.isApiErrorMessage || false,
+      errorType: entry.error || null,
+      contentBlocks,
+      model: msg.model,
+    };
+
+    messageMap.set(entry.uuid, processed);
+    session.messages.push(processed);
+
+    // Track agents
+    if (agentId) {
+      if (!session.agents.has(agentId)) {
+        session.agents.set(agentId, { messages: [], name: `Agent ${session.agents.size + 1}` });
+      }
+      session.agents.get(agentId).messages.push(processed);
+    }
+
+    // Count tools
+    for (const block of contentBlocks) {
+      if (block.type === 'tool_use') {
+        const name = block.name || 'unknown';
+        session.toolCounts[name] = (session.toolCounts[name] || 0) + 1;
+      }
+    }
+  }
+
+  session.messageMap = messageMap;
+  return session;
+}
+
+// ── Build Graph ──
+function buildGraph(session) {
+  const newNodes = [];
+  const newLinks = [];
+  const nodeIdMap = new Map();
+  let nodeId = 0;
+
+  // Filter messages by timeline cutoff
+  const duration = session.endTime - session.startTime;
+  const cutoffTime = new Date(session.startTime.getTime() + duration * timelineCutoff);
+
+  const visibleMessages = session.messages.filter(m => m.timestamp <= cutoffTime);
+
+  // Group consecutive same-type messages, but split on tool_use/tool_result boundaries
+  for (const msg of visibleMessages) {
+    const blocks = msg.contentBlocks;
+    if (blocks.length === 0 && msg.type === 'user') {
+      // Empty user message (tool result carrier) — still create a node if it's an actual user prompt
+      // Check if it has text content
+    }
+
+    // Create nodes for each meaningful content block
+    let hasContent = false;
+
+    // For user messages with text, create a single user node
+    const textBlocks = blocks.filter(b => b.type === 'text' && b.text && b.text.trim());
+    const toolResults = blocks.filter(b => b.type === 'tool_result');
+    const toolUses = blocks.filter(b => b.type === 'tool_use');
+    const thinkingBlocks = blocks.filter(b => b.type === 'thinking');
+
+    if (msg.type === 'user' && textBlocks.length > 0) {
+      const id = nodeId++;
+      const text = textBlocks.map(b => b.text).join('\n');
+      const node = {
+        id,
+        uuid: msg.uuid,
+        category: 'user',
+        label: text.slice(0, 60) + (text.length > 60 ? '...' : ''),
+        fullText: text,
+        timestamp: msg.timestamp,
+        agentId: msg.agentId,
+        size: Math.min(18, 10 + Math.log2(text.length + 1)),
+        color: COLORS.user,
+        msg,
+      };
+      newNodes.push(node);
+      nodeIdMap.set(msg.uuid + ':user', id);
+      hasContent = true;
+    }
+
+    // Tool results — don't create separate nodes, they link back to tool_use
+    for (const tr of toolResults) {
+      // We'll link these when processing tool_use nodes
+    }
+
+    if (msg.type === 'assistant') {
+      // Thinking blocks
+      if (thinkingBlocks.length > 0) {
+        const id = nodeId++;
+        const thinkText = thinkingBlocks.map(b => b.thinking || '').join('\n');
+        const node = {
+          id,
+          uuid: msg.uuid + ':thinking',
+          category: 'thinking',
+          label: 'thinking',
+          fullText: thinkText.slice(0, 2000),
+          timestamp: msg.timestamp,
+          agentId: msg.agentId,
+          size: 8,
+          color: COLORS.thinking,
+          msg,
+        };
+        newNodes.push(node);
+        nodeIdMap.set(msg.uuid + ':thinking', id);
+        hasContent = true;
+      }
+
+      // Text blocks
+      if (textBlocks.length > 0) {
+        const id = nodeId++;
+        const text = textBlocks.map(b => b.text).join('\n');
+        const node = {
+          id,
+          uuid: msg.uuid + ':text',
+          category: 'assistant-text',
+          label: text.slice(0, 60) + (text.length > 60 ? '...' : ''),
+          fullText: text,
+          timestamp: msg.timestamp,
+          agentId: msg.agentId,
+          size: Math.min(16, 9 + Math.log2(text.length + 1)),
+          color: COLORS.assistant,
+          msg,
+        };
+        newNodes.push(node);
+        nodeIdMap.set(msg.uuid + ':text', id);
+        hasContent = true;
+      }
+
+      // Tool use blocks
+      for (let i = 0; i < toolUses.length; i++) {
+        const tu = toolUses[i];
+        const id = nodeId++;
+        const inputPreview = JSON.stringify(tu.input || {}).slice(0, 200);
+        const node = {
+          id,
+          uuid: tu.id || (msg.uuid + ':tool:' + i),
+          category: tu.name === 'Agent' ? 'agent-spawn' : 'tool-use',
+          toolName: tu.name,
+          label: tu.name,
+          fullText: inputPreview,
+          toolInput: tu.input,
+          timestamp: msg.timestamp,
+          agentId: msg.agentId,
+          size: tu.name === 'Agent' ? 14 : 10,
+          color: toolColor(tu.name),
+          msg,
+        };
+        newNodes.push(node);
+        nodeIdMap.set(tu.id || (msg.uuid + ':tool:' + i), id);
+        hasContent = true;
+      }
+
+      // Error messages
+      if (msg.isError) {
+        const id = nodeId++;
+        const node = {
+          id,
+          uuid: msg.uuid + ':error',
+          category: 'error',
+          label: msg.errorType || 'Error',
+          fullText: textBlocks.map(b => b.text).join('\n') || msg.errorType || 'Unknown error',
+          timestamp: msg.timestamp,
+          agentId: msg.agentId,
+          size: 12,
+          color: COLORS.error,
+          msg,
+        };
+        newNodes.push(node);
+        nodeIdMap.set(msg.uuid + ':error', id);
+        hasContent = true;
+      }
+    }
+  }
+
+  // Coalesce consecutive same-tool nodes for large sessions (>200 nodes)
+  let finalNodes = newNodes;
+  if (newNodes.length > 200) {
+    finalNodes = [];
+    let i = 0;
+    while (i < newNodes.length) {
+      const node = newNodes[i];
+      if (node.category === 'tool-use' && i + 1 < newNodes.length) {
+        // Look ahead for consecutive same-tool calls in the same agent
+        let j = i + 1;
+        while (j < newNodes.length &&
+               newNodes[j].category === 'tool-use' &&
+               newNodes[j].toolName === node.toolName &&
+               newNodes[j].agentId === node.agentId) {
+          j++;
+        }
+        const count = j - i;
+        if (count >= 3) {
+          // Coalesce into a single larger node
+          const coalesced = {
+            ...node,
+            label: `${shortToolName(node.toolName)} x${count}`,
+            size: Math.min(20, node.size + Math.log2(count) * 2),
+            fullText: `${count} consecutive ${node.toolName} calls`,
+            coalescedCount: count,
+          };
+          finalNodes.push(coalesced);
+          i = j;
+          continue;
+        }
+      }
+      finalNodes.push(node);
+      i++;
+    }
+  }
+
+  // Build links based on sequential order, grouped by agent
+  const agentStreams = new Map(); // agentId -> last node id
+  agentStreams.set(null, null); // main stream
+
+  for (const node of finalNodes) {
+    const streamKey = node.agentId || null;
+    const lastId = agentStreams.get(streamKey);
+
+    if (lastId !== null && lastId !== undefined) {
+      newLinks.push({
+        source: lastId,
+        target: node.id,
+        agentId: node.agentId,
+      });
+    }
+    agentStreams.set(streamKey, node.id);
+  }
+
+  // Link agent spawns to agent first message
+  for (const node of finalNodes) {
+    if (node.category === 'agent-spawn' && node.toolInput) {
+      for (const [agentId, agentData] of session.agents) {
+        const firstAgentNode = finalNodes.find(n => n.agentId === agentId);
+        if (firstAgentNode && Math.abs(firstAgentNode.timestamp - node.timestamp) < 5000) {
+          newLinks.push({
+            source: node.id,
+            target: firstAgentNode.id,
+            agentId: agentId,
+            isSpawn: true,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return { nodes: finalNodes, links: newLinks };
+}
+
+// ── Layout: Flow View ──
+function layoutFlow(nodes, links) {
+  const container = document.getElementById('canvas-container');
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+
+  // Group nodes by agent
+  const streams = new Map();
+  for (const node of nodes) {
+    const key = node.agentId || '__main__';
+    if (!streams.has(key)) streams.set(key, []);
+    streams.get(key).push(node);
+  }
+
+  // Sort each stream by timestamp
+  for (const [, arr] of streams) {
+    arr.sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  const streamKeys = [...streams.keys()];
+  const mainIdx = streamKeys.indexOf('__main__');
+  if (mainIdx > 0) {
+    streamKeys.splice(mainIdx, 1);
+    streamKeys.unshift('__main__');
+  }
+
+  const streamSpacing = 160;
+  const nodeSpacing = 60;
+  const startX = 100;
+
+  for (let si = 0; si < streamKeys.length; si++) {
+    const key = streamKeys[si];
+    const arr = streams.get(key);
+    const offsetY = (si - Math.floor(streamKeys.length / 2)) * streamSpacing + h / 2;
+
+    for (let ni = 0; ni < arr.length; ni++) {
+      arr[ni].x = startX + ni * nodeSpacing;
+      arr[ni].y = offsetY;
+    }
+  }
+
+  return { width: startX + Math.max(...[...streams.values()].map(a => a.length)) * nodeSpacing + 100, height: h };
+}
+
+// ── D3 Force Layout ──
+function layoutForce(graphNodes, graphLinks) {
+  const container = document.getElementById('canvas-container');
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+
+  if (simulation) simulation.stop();
+
+  const isLarge = graphNodes.length > 200;
+
+  simulation = d3.forceSimulation(graphNodes)
+    .force('link', d3.forceLink(graphLinks).id(d => d.id).distance(isLarge ? 30 : 50).strength(isLarge ? 0.5 : 0.8))
+    .force('charge', d3.forceManyBody().strength(isLarge ? -30 : -80).distanceMax(isLarge ? 150 : 300))
+    .force('x', d3.forceX(d => {
+      const idx = graphNodes.indexOf(d);
+      return 100 + (idx / graphNodes.length) * (w - 200);
+    }).strength(isLarge ? 0.3 : 0.15))
+    .force('y', d3.forceY(d => {
+      if (!d.agentId) return h / 2;
+      const agents = [...sessionData.agents.keys()];
+      const ai = agents.indexOf(d.agentId);
+      return h / 2 + (ai + 1) * 100;
+    }).strength(0.3))
+    .force('collision', d3.forceCollide(d => d.size + (isLarge ? 2 : 4)))
+    .alpha(0.8)
+    .alphaDecay(isLarge ? 0.05 : 0.02)
+    .on('tick', () => renderCanvas());
+
+  return simulation;
+}
+
+// ── Canvas Rendering ──
+function renderCanvas() {
+  const container = document.getElementById('canvas-container');
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+
+  // Clear
+  graphCtx.save();
+  graphCtx.clearRect(0, 0, w, h);
+  glowCtx.save();
+  glowCtx.clearRect(0, 0, w, h);
+
+  // Apply zoom transform
+  graphCtx.translate(transform.x, transform.y);
+  graphCtx.scale(transform.k, transform.k);
+  glowCtx.translate(transform.x, transform.y);
+  glowCtx.scale(transform.k, transform.k);
+
+  // Draw glow layer (skip for very large graphs)
+  const drawGlow = nodes.length < 500;
+  for (const node of (drawGlow ? nodes : [])) {
+    if (node.category === 'thinking') {
+      glowCtx.beginPath();
+      glowCtx.arc(node.x, node.y, node.size + 12, 0, Math.PI * 2);
+      const grad = glowCtx.createRadialGradient(node.x, node.y, 0, node.x, node.y, node.size + 12);
+      grad.addColorStop(0, COLORS.thinkingGlow + '30');
+      grad.addColorStop(1, COLORS.thinkingGlow + '00');
+      glowCtx.fillStyle = grad;
+      glowCtx.fill();
+    } else if (node.category === 'agent-spawn') {
+      glowCtx.beginPath();
+      glowCtx.arc(node.x, node.y, node.size + 16, 0, Math.PI * 2);
+      const grad = glowCtx.createRadialGradient(node.x, node.y, 0, node.x, node.y, node.size + 16);
+      grad.addColorStop(0, COLORS.toolAgent + '40');
+      grad.addColorStop(1, COLORS.toolAgent + '00');
+      glowCtx.fillStyle = grad;
+      glowCtx.fill();
+    } else if (node.category === 'user') {
+      glowCtx.beginPath();
+      glowCtx.arc(node.x, node.y, node.size + 10, 0, Math.PI * 2);
+      const grad = glowCtx.createRadialGradient(node.x, node.y, 0, node.x, node.y, node.size + 10);
+      grad.addColorStop(0, COLORS.orangeGlow + '25');
+      grad.addColorStop(1, COLORS.orangeGlow + '00');
+      glowCtx.fillStyle = grad;
+      glowCtx.fill();
+    }
+  }
+
+  // Draw links
+  for (const link of links) {
+    const s = typeof link.source === 'object' ? link.source : nodes[link.source];
+    const t = typeof link.target === 'object' ? link.target : nodes[link.target];
+    if (!s || !t) continue;
+
+    graphCtx.beginPath();
+    if (link.isSpawn) {
+      // Dashed line for agent spawns
+      graphCtx.setLineDash([4, 4]);
+      graphCtx.strokeStyle = COLORS.toolAgent + '60';
+      graphCtx.lineWidth = 2;
+    } else {
+      graphCtx.setLineDash([]);
+      const alpha = link.agentId ? '40' : '30';
+      graphCtx.strokeStyle = (link.agentId ? COLORS.toolAgent : COLORS.goldDim) + alpha;
+      graphCtx.lineWidth = 1;
+    }
+
+    // Curved links
+    const dx = t.x - s.x;
+    const dy = t.y - s.y;
+    const cx = (s.x + t.x) / 2;
+    const cy = (s.y + t.y) / 2 - Math.abs(dx) * 0.05;
+
+    graphCtx.moveTo(s.x, s.y);
+    graphCtx.quadraticCurveTo(cx, cy, t.x, t.y);
+    graphCtx.stroke();
+    graphCtx.setLineDash([]);
+
+    // Arrow
+    const angle = Math.atan2(t.y - cy, t.x - cx);
+    const arrowLen = 6;
+    graphCtx.beginPath();
+    graphCtx.moveTo(t.x - Math.cos(angle - 0.3) * arrowLen, t.y - Math.sin(angle - 0.3) * arrowLen);
+    graphCtx.lineTo(t.x, t.y);
+    graphCtx.lineTo(t.x - Math.cos(angle + 0.3) * arrowLen, t.y - Math.sin(angle + 0.3) * arrowLen);
+    graphCtx.strokeStyle = graphCtx.strokeStyle;
+    graphCtx.stroke();
+  }
+
+  // Draw nodes
+  for (const node of nodes) {
+    const isHovered = hoveredNode === node;
+    const isSelected = selectedNode === node;
+    const r = node.size * (isHovered ? 1.3 : 1);
+
+    graphCtx.beginPath();
+
+    if (node.category === 'user') {
+      // Diamond shape for user messages
+      graphCtx.moveTo(node.x, node.y - r);
+      graphCtx.lineTo(node.x + r, node.y);
+      graphCtx.lineTo(node.x, node.y + r);
+      graphCtx.lineTo(node.x - r, node.y);
+      graphCtx.closePath();
+    } else if (node.category === 'agent-spawn') {
+      // Star/hexagon for agent spawns
+      for (let i = 0; i < 6; i++) {
+        const angle = (i * Math.PI * 2) / 6 - Math.PI / 2;
+        const px = node.x + Math.cos(angle) * r;
+        const py = node.y + Math.sin(angle) * r;
+        i === 0 ? graphCtx.moveTo(px, py) : graphCtx.lineTo(px, py);
+      }
+      graphCtx.closePath();
+    } else if (node.category === 'thinking') {
+      // Pulsing circle with dashes
+      graphCtx.arc(node.x, node.y, r, 0, Math.PI * 2);
+    } else {
+      // Circle for everything else
+      graphCtx.arc(node.x, node.y, r, 0, Math.PI * 2);
+    }
+
+    // Fill
+    graphCtx.fillStyle = node.color + (isHovered || isSelected ? 'FF' : 'CC');
+    graphCtx.fill();
+
+    // Border
+    if (isSelected) {
+      graphCtx.strokeStyle = COLORS.goldLight;
+      graphCtx.lineWidth = 2.5;
+      graphCtx.stroke();
+    } else if (isHovered) {
+      graphCtx.strokeStyle = node.color;
+      graphCtx.lineWidth = 2;
+      graphCtx.stroke();
+    }
+
+    // Label
+    const labelThreshold = nodes.length > 300 ? 1.0 : 0.5;
+    if (transform.k > labelThreshold || isHovered || isSelected) {
+      const label = node.category === 'tool-use' || node.category === 'agent-spawn'
+        ? shortToolName(node.toolName)
+        : (node.category === 'thinking' ? '' : '');
+
+      if (label) {
+        graphCtx.font = `${isHovered ? '11' : '9'}px "JetBrains Mono", monospace`;
+        graphCtx.fillStyle = COLORS.text + (isHovered ? 'FF' : 'AA');
+        graphCtx.textAlign = 'center';
+        graphCtx.textBaseline = 'top';
+        graphCtx.fillText(label, node.x, node.y + r + 4);
+      }
+    }
+  }
+
+  graphCtx.restore();
+  glowCtx.restore();
+}
+
+// ── Timeline Rendering ──
+function renderTimeline() {
+  if (!sessionData) return;
+  const w = timelineCanvas.width / (window.devicePixelRatio || 1);
+  const h = timelineCanvas.height / (window.devicePixelRatio || 1);
+
+  timelineCtx.save();
+  timelineCtx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+  timelineCtx.clearRect(0, 0, w, h);
+
+  const duration = sessionData.endTime - sessionData.startTime;
+  if (duration <= 0) { timelineCtx.restore(); return; }
+
+  const barH = 4;
+  const baseY = h / 2;
+
+  // Background bar
+  timelineCtx.fillStyle = COLORS.bgElevated;
+  timelineCtx.fillRect(0, baseY - barH / 2, w, barH);
+
+  // Progress bar
+  const progressW = w * timelineCutoff;
+  const grad = timelineCtx.createLinearGradient(0, 0, progressW, 0);
+  grad.addColorStop(0, COLORS.orange);
+  grad.addColorStop(1, COLORS.gold);
+  timelineCtx.fillStyle = grad;
+  timelineCtx.fillRect(0, baseY - barH / 2, progressW, barH);
+
+  // Draw event markers
+  for (const msg of sessionData.messages) {
+    const t = (msg.timestamp - sessionData.startTime) / duration;
+    const x = t * w;
+
+    for (const block of msg.contentBlocks) {
+      let color = null;
+      let markerH = 6;
+
+      if (block.type === 'tool_use') {
+        color = toolColor(block.name);
+        markerH = block.name === 'Agent' ? 16 : 10;
+      } else if (block.type === 'thinking') {
+        color = COLORS.thinking;
+        markerH = 6;
+      } else if (msg.type === 'user' && block.type === 'text') {
+        color = COLORS.user;
+        markerH = 14;
+      }
+
+      if (color) {
+        const alpha = t <= timelineCutoff ? 'CC' : '30';
+        timelineCtx.fillStyle = color + alpha;
+        timelineCtx.fillRect(x - 0.5, baseY - markerH / 2, 1.5, markerH);
+      }
+    }
+  }
+
+  // Cursor line
+  timelineCtx.fillStyle = COLORS.goldLight;
+  timelineCtx.fillRect(progressW - 1, 0, 2, h);
+
+  // Cursor dot
+  timelineCtx.beginPath();
+  timelineCtx.arc(progressW, baseY, 5, 0, Math.PI * 2);
+  timelineCtx.fillStyle = COLORS.gold;
+  timelineCtx.fill();
+  timelineCtx.strokeStyle = COLORS.goldLight;
+  timelineCtx.lineWidth = 2;
+  timelineCtx.stroke();
+
+  timelineCtx.restore();
+
+  // Time labels
+  const fmt = ts => ts.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  document.getElementById('time-start').textContent = fmt(sessionData.startTime);
+  document.getElementById('time-end').textContent = fmt(sessionData.endTime);
+  const cursorTime = new Date(sessionData.startTime.getTime() + duration * timelineCutoff);
+  document.getElementById('time-cursor').textContent = fmt(cursorTime);
+}
+
+// ── Timeline Interaction ──
+function setupTimelineInteraction() {
+  let dragging = false;
+
+  function updateCutoff(e) {
+    const rect = timelineCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    timelineCutoff = Math.max(0.01, Math.min(1, x / rect.width));
+
+    // Rebuild graph
+    const graph = buildGraph(sessionData);
+    nodes = graph.nodes;
+    links = graph.links;
+    layoutForce(nodes, links);
+    renderTimeline();
+    updateStats();
+  }
+
+  timelineCanvas.addEventListener('mousedown', e => { dragging = true; updateCutoff(e); });
+  window.addEventListener('mousemove', e => { if (dragging) updateCutoff(e); });
+  window.addEventListener('mouseup', () => { dragging = false; });
+}
+
+// ── Hit Testing ──
+function getNodeAt(screenX, screenY) {
+  const [x, y] = transform.invert([screenX, screenY]);
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i];
+    const dx = x - node.x;
+    const dy = y - node.y;
+    if (dx * dx + dy * dy < (node.size + 4) * (node.size + 4)) {
+      return node;
+    }
+  }
+  return null;
+}
+
+// ── Detail Panel ──
+function showDetail(node) {
+  selectedNode = node;
+  const panel = document.getElementById('detail-panel');
+  const title = document.getElementById('panel-title');
+  const body = document.getElementById('panel-body');
+
+  let badge = '';
+  switch (node.category) {
+    case 'user': badge = '<span class="badge user">User</span>'; break;
+    case 'assistant-text': badge = '<span class="badge text">Assistant</span>'; break;
+    case 'thinking': badge = '<span class="badge thinking">Thinking</span>'; break;
+    case 'tool-use': badge = '<span class="badge tool">' + (node.toolName || 'Tool') + '</span>'; break;
+    case 'agent-spawn': badge = '<span class="badge agent">Agent Spawn</span>'; break;
+    case 'error': badge = '<span class="badge error">Error</span>'; break;
+  }
+
+  title.innerHTML = badge;
+
+  let html = '';
+
+  // Timestamp
+  html += `<div class="detail-section">
+    <div class="section-label">Timestamp</div>
+    <div class="section-value">${node.timestamp.toLocaleString()}</div>
+  </div>`;
+
+  // Agent
+  if (node.agentId) {
+    const agentInfo = sessionData.agents.get(node.agentId);
+    html += `<div class="detail-section">
+      <div class="section-label">Agent</div>
+      <div class="section-value">${agentInfo?.name || node.agentId}</div>
+    </div>`;
+  }
+
+  // Content
+  if (node.category === 'tool-use' || node.category === 'agent-spawn') {
+    html += `<div class="detail-section">
+      <div class="section-label">Tool</div>
+      <div class="section-value">${node.toolName}</div>
+    </div>`;
+
+    if (node.toolInput) {
+      html += `<div class="detail-section">
+        <div class="section-label">Input</div>
+        <pre>${escapeHtml(JSON.stringify(node.toolInput, null, 2).slice(0, 3000))}</pre>
+      </div>`;
+    }
+  } else {
+    html += `<div class="detail-section">
+      <div class="section-label">Content</div>
+      <pre>${escapeHtml(node.fullText || '(empty)')}</pre>
+    </div>`;
+  }
+
+  // Model
+  if (node.msg?.model && node.msg.model !== '<synthetic>') {
+    html += `<div class="detail-section">
+      <div class="section-label">Model</div>
+      <div class="section-value">${node.msg.model}</div>
+    </div>`;
+  }
+
+  body.innerHTML = html;
+  panel.classList.add('open');
+  renderCanvas();
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ── Zoom ──
+function setupZoom() {
+  const svg = d3.select('#svg-overlay');
+  const zoom = d3.zoom()
+    .scaleExtent([0.1, 5])
+    .on('zoom', (event) => {
+      transform = event.transform;
+      renderCanvas();
+    });
+
+  svg.call(zoom);
+
+  // Click/hover handling
+  svg.on('click', (event) => {
+    const rect = graphCanvas.getBoundingClientRect();
+    const node = getNodeAt(event.clientX - rect.left, event.clientY - rect.top);
+    if (node) {
+      showDetail(node);
+    } else {
+      selectedNode = null;
+      document.getElementById('detail-panel').classList.remove('open');
+      renderCanvas();
+    }
+  });
+
+  svg.on('mousemove', (event) => {
+    const rect = graphCanvas.getBoundingClientRect();
+    const node = getNodeAt(event.clientX - rect.left, event.clientY - rect.top);
+    if (node !== hoveredNode) {
+      hoveredNode = node;
+      graphCanvas.style.cursor = node ? 'pointer' : 'grab';
+      renderCanvas();
+    }
+  });
+}
+
+// ── Stats ──
+function updateStats() {
+  if (!sessionData) return;
+
+  const duration = sessionData.endTime - sessionData.startTime;
+  const durationStr = duration > 60000
+    ? `${Math.floor(duration / 60000)}m ${Math.floor((duration % 60000) / 1000)}s`
+    : `${Math.floor(duration / 1000)}s`;
+
+  const toolTotal = Object.values(sessionData.toolCounts).reduce((a, b) => a + b, 0);
+
+  document.getElementById('session-info').textContent =
+    `${sessionData.id?.slice(0, 8) || 'unknown'}  ${sessionData.gitBranch || ''}  ${sessionData.cwd || ''}`;
+
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><div class="dot" style="background: var(--gold)"></div><span class="label">msgs</span><span class="value">${sessionData.messages.length}</span></div>
+    <div class="stat"><div class="dot" style="background: var(--tool-read)"></div><span class="label">tools</span><span class="value">${toolTotal}</span></div>
+    <div class="stat"><div class="dot" style="background: var(--tool-agent)"></div><span class="label">agents</span><span class="value">${sessionData.agents.size}</span></div>
+    <div class="stat"><div class="dot" style="background: var(--orange)"></div><span class="label">dur</span><span class="value">${durationStr}</span></div>
+    ${sessionData.model ? `<div class="stat"><div class="dot" style="background: var(--thinking)"></div><span class="label">model</span><span class="value">${sessionData.model}</span></div>` : ''}
+    <div class="stat"><div class="dot" style="background: var(--text-muted)"></div><span class="label">nodes</span><span class="value">${nodes.length}</span></div>
+  `;
+}
+
+// ── Load Session ──
+function loadSession(text) {
+  document.getElementById('loading').classList.add('active');
+
+  requestAnimationFrame(() => {
+    try {
+      const entries = parseJSONL(text);
+      sessionData = processSession(entries);
+
+      if (sessionData.messages.length === 0) {
+        alert('No messages found in this JSONL file.');
+        document.getElementById('loading').classList.remove('active');
+        return;
+      }
+
+      const graph = buildGraph(sessionData);
+      nodes = graph.nodes;
+      links = graph.links;
+
+      document.getElementById('drop-zone').classList.add('hidden');
+      document.getElementById('app').classList.add('active');
+
+      requestAnimationFrame(() => {
+        resizeCanvases();
+        layoutForce(nodes, links);
+        setupZoom();
+        setupTimelineInteraction();
+        renderTimeline();
+        updateStats();
+        document.getElementById('loading').classList.remove('active');
+      });
+    } catch (e) {
+      console.error(e);
+      alert('Failed to parse session file: ' + e.message);
+      document.getElementById('loading').classList.remove('active');
+    }
+  });
+}
+
+// ── File Drop ──
+const dropZone = document.getElementById('drop-zone');
+
+dropZone.addEventListener('dragover', e => {
+  e.preventDefault();
+  dropZone.classList.add('dragover');
+});
+
+dropZone.addEventListener('dragleave', () => {
+  dropZone.classList.remove('dragover');
+});
+
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+
+  const files = [...e.dataTransfer.files].filter(f => f.name.endsWith('.jsonl'));
+  if (files.length === 0) {
+    alert('Please drop a .jsonl file');
+    return;
+  }
+
+  // If multiple files, concatenate (main session + subagents)
+  Promise.all(files.map(f => f.text())).then(texts => {
+    loadSession(texts.join('\n'));
+  });
+});
+
+// Also support click-to-upload
+dropZone.addEventListener('click', e => {
+  if (e.target.id === 'load-sample') return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.jsonl';
+  input.multiple = true;
+  input.onchange = () => {
+    const files = [...input.files];
+    Promise.all(files.map(f => f.text())).then(texts => {
+      loadSession(texts.join('\n'));
+    });
+  };
+  input.click();
+});
+
+// ── Sample Session Generator ──
+document.getElementById('load-sample').addEventListener('click', e => {
+  e.stopPropagation();
+  const sample = generateSampleSession();
+  loadSession(sample);
+});
+
+function generateSampleSession() {
+  const sessionId = 'sample-' + Math.random().toString(36).slice(2, 10);
+  const lines = [];
+  let t = Date.now() - 300000; // 5 min ago
+  let uuid = 0;
+  const mkUuid = () => `uuid-${++uuid}`;
+  let prevUuid = null;
+
+  function addEntry(type, content, opts = {}) {
+    const entry = {
+      type,
+      uuid: mkUuid(),
+      parentUuid: prevUuid,
+      timestamp: new Date(t).toISOString(),
+      sessionId,
+      version: '2.1.76',
+      cwd: '/home/user/project',
+      gitBranch: 'main',
+      isSidechain: opts.isSidechain || false,
+      agentId: opts.agentId || undefined,
+      message: { role: type, content },
+      ...opts,
+    };
+    if (type === 'assistant' && !opts.isApiErrorMessage) {
+      entry.message.model = 'claude-opus-4-6';
+      entry.message.usage = { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 200 };
+    }
+    prevUuid = entry.uuid;
+    lines.push(JSON.stringify(entry));
+    t += 2000 + Math.random() * 5000;
+  }
+
+  // User prompt
+  addEntry('user', 'Refactor the authentication module to use JWT tokens instead of session cookies. Update the tests too.');
+
+  // Assistant thinking
+  addEntry('assistant', [
+    { type: 'thinking', thinking: 'The user wants to migrate from session-based auth to JWT. I need to:\n1. Find the current auth module\n2. Understand the session cookie implementation\n3. Replace with JWT generation and validation\n4. Update middleware\n5. Update tests\n\nLet me start by reading the current auth code.' },
+  ]);
+
+  // Read the auth file
+  addEntry('assistant', [
+    { type: 'text', text: "I'll start by reading the current authentication module." },
+    { type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: '/home/user/project/src/auth/handler.ts' } },
+  ]);
+
+  // Tool result
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-1', content: 'export class AuthHandler {\n  async login(req, res) {\n    const session = createSession(req.body);\n    res.cookie("sid", session.id);\n    return res.json({ ok: true });\n  }\n}' },
+  ]);
+
+  // More reads
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-2', name: 'Glob', input: { pattern: 'src/auth/**/*.ts' } },
+    { type: 'tool_use', id: 'tool-3', name: 'Read', input: { file_path: '/home/user/project/src/auth/middleware.ts' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-2', content: 'src/auth/handler.ts\nsrc/auth/middleware.ts\nsrc/auth/session.ts\nsrc/auth/types.ts' },
+    { type: 'tool_result', tool_use_id: 'tool-3', content: 'export function authMiddleware(req, res, next) {\n  const sid = req.cookies.sid;\n  if (!sid) return res.status(401).end();\n  const session = sessions.get(sid);\n  if (!session) return res.status(401).end();\n  req.user = session.user;\n  next();\n}' },
+  ]);
+
+  // Spawn an agent for tests
+  addEntry('assistant', [
+    { type: 'thinking', thinking: 'I should look at the test files in parallel. Let me spawn an agent for that while I work on the main implementation.' },
+    { type: 'text', text: "I'll spawn an agent to analyze the test suite while I refactor the main auth code." },
+    { type: 'tool_use', id: 'tool-4', name: 'Agent', input: { description: 'Analyze auth test suite', prompt: 'Read all test files in src/auth/__tests__/ and summarize what each test covers.', subagent_type: 'Explore' } },
+  ]);
+
+  // Agent result
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-4', content: 'Found 3 test files:\n- handler.test.ts: Tests login, logout, refresh endpoints\n- middleware.test.ts: Tests auth middleware cookie validation\n- session.test.ts: Tests session creation and expiry' },
+  ]);
+
+  // Subagent messages
+  const agentId = 'agent-explore-1';
+  const savedPrev = prevUuid;
+
+  addEntry('user', 'Read all test files in src/auth/__tests__/ and summarize what each test covers.', { agentId, isSidechain: true });
+
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-a1', name: 'Glob', input: { pattern: 'src/auth/__tests__/**' } },
+  ], { agentId, isSidechain: true });
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-a1', content: 'src/auth/__tests__/handler.test.ts\nsrc/auth/__tests__/middleware.test.ts\nsrc/auth/__tests__/session.test.ts' },
+  ], { agentId, isSidechain: true });
+
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-a2', name: 'Read', input: { file_path: 'src/auth/__tests__/handler.test.ts' } },
+    { type: 'tool_use', id: 'tool-a3', name: 'Read', input: { file_path: 'src/auth/__tests__/middleware.test.ts' } },
+  ], { agentId, isSidechain: true });
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-a2', content: 'describe("AuthHandler", () => { ... })' },
+    { type: 'tool_result', tool_use_id: 'tool-a3', content: 'describe("authMiddleware", () => { ... })' },
+  ], { agentId, isSidechain: true });
+
+  addEntry('assistant', [
+    { type: 'text', text: 'Found 3 test files covering handler, middleware, and session.' },
+  ], { agentId, isSidechain: true });
+
+  // Back to main thread
+  prevUuid = savedPrev;
+
+  // Write new files
+  addEntry('assistant', [
+    { type: 'thinking', thinking: 'Now I have a clear picture. I need to:\n1. Replace session.ts with jwt.ts\n2. Update handler.ts to use JWT\n3. Update middleware.ts to validate JWT\n4. Update all three test files' },
+    { type: 'text', text: 'Now I\'ll implement the JWT-based authentication.' },
+    { type: 'tool_use', id: 'tool-5', name: 'Write', input: { file_path: '/home/user/project/src/auth/jwt.ts', content: 'import jwt from "jsonwebtoken";\n\nexport function signToken(payload) {\n  return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: "7d" });\n}\n\nexport function verifyToken(token) {\n  return jwt.verify(token, process.env.JWT_SECRET);\n}' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-5', content: 'File written successfully.' },
+  ]);
+
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-6', name: 'Edit', input: { file_path: '/home/user/project/src/auth/handler.ts', old_string: 'const session = createSession', new_string: 'const token = signToken' } },
+    { type: 'tool_use', id: 'tool-7', name: 'Edit', input: { file_path: '/home/user/project/src/auth/middleware.ts', old_string: 'const sid = req.cookies.sid', new_string: 'const token = req.headers.authorization?.split(" ")[1]' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-6', content: 'Edit applied.' },
+    { type: 'tool_result', tool_use_id: 'tool-7', content: 'Edit applied.' },
+  ]);
+
+  // Run tests
+  addEntry('assistant', [
+    { type: 'text', text: 'Running the test suite to verify the changes.' },
+    { type: 'tool_use', id: 'tool-8', name: 'Bash', input: { command: 'npm test -- --testPathPattern="auth"', description: 'Run auth tests' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-8', content: 'PASS src/auth/__tests__/handler.test.ts\nPASS src/auth/__tests__/jwt.test.ts\nFAIL src/auth/__tests__/middleware.test.ts\n  - should reject expired tokens\n\nTests: 1 failed, 8 passed, 9 total' },
+  ]);
+
+  // Fix the failing test
+  addEntry('assistant', [
+    { type: 'thinking', thinking: 'One test failed — the expired token test. I need to update it to use JWT expiry instead of session expiry.' },
+    { type: 'tool_use', id: 'tool-9', name: 'Read', input: { file_path: '/home/user/project/src/auth/__tests__/middleware.test.ts' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-9', content: 'test("should reject expired tokens", () => {\n  const expired = createSession({ expiresAt: Date.now() - 1000 });\n  ...\n});' },
+  ]);
+
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-10', name: 'Edit', input: { file_path: '/home/user/project/src/auth/__tests__/middleware.test.ts', old_string: 'createSession({ expiresAt', new_string: 'signToken({ exp: Math.floor(Date.now() / 1000) - 60' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-10', content: 'Edit applied.' },
+  ]);
+
+  // Re-run tests
+  addEntry('assistant', [
+    { type: 'tool_use', id: 'tool-11', name: 'Bash', input: { command: 'npm test -- --testPathPattern="auth"', description: 'Re-run auth tests' } },
+  ]);
+
+  addEntry('user', [
+    { type: 'tool_result', tool_use_id: 'tool-11', content: 'PASS src/auth/__tests__/handler.test.ts\nPASS src/auth/__tests__/jwt.test.ts\nPASS src/auth/__tests__/middleware.test.ts\n\nTests: 9 passed, 9 total' },
+  ]);
+
+  // Final
+  addEntry('assistant', [
+    { type: 'text', text: 'All tests pass. Here\'s what I changed:\n\n1. **Created `src/auth/jwt.ts`** — JWT sign/verify utilities\n2. **Updated `handler.ts`** — returns JWT token instead of setting session cookie\n3. **Updated `middleware.ts`** — validates JWT from Authorization header\n4. **Updated test files** — adapted to JWT-based auth\n\nThe old `session.ts` can be removed once you verify everything works in staging.' },
+  ]);
+
+  return lines.join('\n');
+}
+
+// ── Reset ──
+document.getElementById('reset-btn').addEventListener('click', () => {
+  if (simulation) simulation.stop();
+  sessionData = null;
+  nodes = [];
+  links = [];
+  selectedNode = null;
+  hoveredNode = null;
+  transform = d3.zoomIdentity;
+  timelineCutoff = 1.0;
+  document.getElementById('app').classList.remove('active');
+  document.getElementById('drop-zone').classList.remove('hidden');
+  document.getElementById('detail-panel').classList.remove('open');
+});
+
+// ── Close Panel ──
+document.getElementById('close-panel').addEventListener('click', () => {
+  document.getElementById('detail-panel').classList.remove('open');
+  selectedNode = null;
+  renderCanvas();
+});
+
+// ── View Toggle ──
+document.querySelectorAll('.view-toggle button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.view-toggle button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentView = btn.dataset.view;
+
+    if (currentView === 'timeline' && sessionData) {
+      // Timeline view: layout left-to-right
+      if (simulation) simulation.stop();
+      layoutFlow(nodes, links);
+      // Auto-fit
+      const container = document.getElementById('canvas-container');
+      const maxX = Math.max(...nodes.map(n => n.x)) + 100;
+      const scale = Math.min(1, container.clientWidth / maxX);
+      transform = d3.zoomIdentity.translate(20, 0).scale(scale);
+      renderCanvas();
+    } else if (currentView === 'flow' && sessionData) {
+      layoutForce(nodes, links);
+    }
+  });
+});
+
+// ── Resize ──
+window.addEventListener('resize', () => {
+  if (!sessionData) return;
+  resizeCanvases();
+  renderCanvas();
+  renderTimeline();
+});
+
+// ── Keyboard ──
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    document.getElementById('detail-panel').classList.remove('open');
+    selectedNode = null;
+    renderCanvas();
+  }
+});
+</script>
+</body>
+</html>
